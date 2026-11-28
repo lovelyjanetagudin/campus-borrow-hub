@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Campus Borrow Hub</title>
+    <script>
+      window.addEventListener(
+        'unhandledrejection',
+        function (e) {
+          var r = e && e.reason;
+          var m = (r && (r.message || String(r))) || '';
+          var s = (r && r.stack) || '';
+          if (m.indexOf('Failed to connect to MetaMask') !== -1 || s.indexOf('chrome-extension://') !== -1) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+      window.addEventListener(
+        'error',
+        function (e) {
+          var f = (e && e.filename) || '';
+          var m = (e && e.message) || '';
+          if (f.indexOf('chrome-extension://') !== -1 || m.indexOf('Failed to connect to MetaMask') !== -1) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+    </script>
+    <meta name="description" content="School equipment borrowing, inventory, and request management portal." />
+    <meta property="og:title" content="Campus Borrow Hub" />
+    <meta property="og:description" content="School equipment borrowing, inventory, and request management portal." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="wrap"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
+

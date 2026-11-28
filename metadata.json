@@ -1,0 +1,6 @@
+{
+  "name": "Campus Borrow Hub",
+  "description": "School equipment borrowing, inventory, and request management portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
