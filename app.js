@@ -1795,10 +1795,7 @@ document.addEventListener('click', async e => {
       if (error) throw error;
 
       await addLog(`Admin Action: Sent password reset email to ${targetEmail} (${targetUser.id})`);
-      setFlash(
-        'ok',
-        `Password reset email requested for <b>${esc(targetEmail)}</b>. Have the student check Inbox/Spam—if it does not arrive, confirm they appear under Supabase <b>Authentication → Users</b> and that <b>Custom SMTP</b> is enabled in Supabase Auth Settings.`
-      );
+      setFlash('ok', `Password reset email requested for <b>${esc(targetEmail)}</b>.`);
     } catch (err) {
       setFlash('bad', `Could not send reset email: ${esc(formatSupabaseError(err))}`);
     } finally {
