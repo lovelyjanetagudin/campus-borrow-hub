@@ -122,12 +122,14 @@ const DEFAULT_ITEMS = [
 ];
 
 // ---------- application state ----------
+const DEFAULT_ADMIN_EMAIL = 'tagudinlovijane06@gmail.com';
+
 const state = {
   users: [],
   items: [],
   requests: [],
   logs: [],
-  cfg: { low: 2, seq: 411 },
+  cfg: { low: 2, seq: 411, adminEmail: DEFAULT_ADMIN_EMAIL },
   ready: false,
   usingSupabase: false,
   dbWarning: ''
@@ -143,10 +145,11 @@ let tab = 'overview';
 let signupPhoto = '';
 let forgotFrom = 'login';
 let reqFilter = 'All';
-let resetTargetId = null;
 let confirmKey = '';
 let busy = false;
 let bannerDismissed = false;
+let recoveryEmail = '';
+let unconfirmedEmail = '';
 
 // ---------- row mappers ----------
 const mapUserFromDb = r => ({
@@ -316,7 +319,31 @@ async function loadFromSupabase() {
 }
 
 async function initData() {
+  const hashStr = window.location.hash || '';
+  const searchStr = window.location.search || '';
+  const isRecoveryRedirect =
+    hashStr.includes('type=recovery') || searchStr.includes('type=recovery');
+  const isSignupRedirect =
+    hashStr.includes('type=signup') || searchStr.includes('type=signup');
+
   if (isSupabaseConfigured() && supabase) {
+    supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryEmail = session?.user?.email || '';
+        view = 'recovery';
+        if (window.location.hash || window.location.search.includes('code=')) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+        if (state.ready) render();
+      } else if (event === 'SIGNED_IN' && isSignupRedirect) {
+        setFlash('ok', 'Your Gmail is verified! You can now log in.');
+        if (window.location.hash || window.location.search.includes('code=')) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+        if (state.ready && !me) render();
+      }
+    });
+
     try {
       state.usingSupabase = true;
       await loadFromSupabase();
@@ -332,13 +359,20 @@ async function initData() {
     loadLocalState();
   }
 
-  const sess = ls.get('cbh_session', null);
-  if (sess) {
-    me = state.users.find(u => u.id === sess) || null;
-    if (me) {
-      view = me.role === 'admin' ? 'admin' : 'home';
-    } else {
-      ls.set('cbh_session', null);
+  if (isRecoveryRedirect && state.usingSupabase) {
+    const { data } = await supabase.auth.getSession();
+    recoveryEmail = data?.session?.user?.email || recoveryEmail;
+    view = 'recovery';
+    window.history.replaceState({}, '', window.location.pathname);
+  } else {
+    const sess = ls.get('cbh_session', null);
+    if (sess) {
+      me = state.users.find(u => u.id === sess) || null;
+      if (me) {
+        view = me.role === 'admin' ? 'admin' : 'home';
+      } else {
+        ls.set('cbh_session', null);
+      }
     }
   }
 
@@ -520,8 +554,9 @@ function loginView() {
     </div>
     <h2 style="font-weight:500;margin:20px 0 0">${adm ? 'ADMIN LOGIN' : 'WELCOME BACK!'}</h2>
     ${flashHTML()}
+    ${unconfirmedEmail ? `<p style="margin:6px 0"><button class="btn sm" type="button" data-act="resend-confirm" ${busy ? 'disabled' : ''}>Resend verification email to ${esc(unconfirmedEmail)}</button></p>` : ''}
     ${adm ? `<form id="adminLoginForm">
-      <input id="aid" placeholder="Admin ID" autocomplete="username" required>
+      <input id="aid" placeholder="Admin ID or Registered Gmail" autocomplete="username" required>
       <input id="apw" type="password" placeholder="Password" autocomplete="current-password" required>
       <div class="pw-row">
         <label><input type="checkbox" id="showLoginPw"> Show password</label>
@@ -532,7 +567,7 @@ function loginView() {
     <p class="tag">Only authorized school staff may access this area</p>
     <p>Need an admin account? <button class="link" type="button" data-go="signup">Sign up</button></p>`
     : `<form id="loginForm">
-      <input id="lid" placeholder="School ID" autocomplete="username" required>
+      <input id="lid" placeholder="School ID or Registered Gmail" autocomplete="username" required>
       <input id="lpw" type="password" placeholder="Password" autocomplete="current-password" required>
       <div class="pw-row">
         <label><input type="checkbox" id="showLoginPw"> Show password</label>
@@ -546,6 +581,7 @@ function loginView() {
 
 function signupView() {
   const adm = loginRole === 'admin';
+  const defaultAdminMail = adm && !users().some(x => x.role === 'admin') ? DEFAULT_ADMIN_EMAIL : '';
   return `<div class="card auth center">
     ${dbBannerHTML()}
     <h1 class="logo">Campus Borrow Hub</h1>
@@ -560,7 +596,7 @@ function signupView() {
       <small class="tag">Tap the circle to add a profile picture</small>
       <input type="file" id="photoIn" accept="image/*" hidden>
       <input id="sname" placeholder="Full Name" required>
-      <input id="smail" type="email" placeholder="Gmail / Email Address" required>
+      <input id="smail" type="email" placeholder="Registered Gmail (e.g. name@gmail.com)" value="${esc(defaultAdminMail)}" required>
       <input id="sid" placeholder="${adm ? 'Admin ID' : 'School ID Number'}" required>
       <input id="spw" type="password" placeholder="Password (min. 6 characters)" required>
       <input id="spw2" type="password" placeholder="Confirm password" required>
@@ -570,6 +606,7 @@ function signupView() {
       </div>
       <button class="btn" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Creating Account...' : 'Create Account'}</button>
     </form>
+    <p class="tag">Your registered Gmail is used for account verification and password resets.</p>
     <p>Already registered? <button class="link" type="button" data-go="login">Log in</button></p>
   </div>`;
 }
@@ -579,20 +616,39 @@ function forgotView() {
     ${dbBannerHTML()}
     <h1 class="logo">Campus Borrow Hub</h1>
     <b style="font-size:1.3rem">RESET PASSWORD</b>
-    <p class="tag">Enter your School ID or Admin ID and the email you registered with.</p>
+    <p class="tag">Enter your registered Gmail or School ID. We will send a password reset link to your Gmail.</p>
     ${flashHTML()}
     <form id="forgotForm">
-      <input id="fid" placeholder="School ID / Admin ID" required>
-      <input id="fmail" type="email" placeholder="Registered email address" required>
-      <input id="fpw" type="password" placeholder="New password (min. 6 characters)" required>
+      <input id="fid" placeholder="Registered Gmail or School ID" required>
+      ${state.usingSupabase ? '' : `<input id="fpw" type="password" placeholder="New password (offline preview only, min. 6 chars)" required>
       <input id="fpw2" type="password" placeholder="Confirm new password" required>
       <div class="pw-row">
         <label><input type="checkbox" id="showForgotPw"> Show password</label>
         <span></span>
-      </div>
-      <button class="btn" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Updating...' : 'Change Password'}</button>
+      </div>`}
+      <button class="btn" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Sending...' : (state.usingSupabase ? 'Send Reset Email' : 'Change Password')}</button>
     </form>
     <p><button class="link" type="button" data-go="${esc(forgotFrom)}">Back to log in</button></p>
+  </div>`;
+}
+
+function recoveryView() {
+  return `<div class="card auth center">
+    ${dbBannerHTML()}
+    <h1 class="logo">Campus Borrow Hub</h1>
+    <b style="font-size:1.3rem">SET NEW PASSWORD</b>
+    <p class="tag">${recoveryEmail ? `Choose a new password for <b>${esc(recoveryEmail)}</b>.` : 'Enter your new password below.'}</p>
+    ${flashHTML()}
+    <form id="recoveryForm">
+      <input id="rpw" type="password" placeholder="New password (min. 6 characters)" required>
+      <input id="rpw2" type="password" placeholder="Confirm new password" required>
+      <div class="pw-row">
+        <label><input type="checkbox" id="showRecPw"> Show password</label>
+        <span></span>
+      </div>
+      <button class="btn" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Saving...' : 'Update Password'}</button>
+    </form>
+    <p><button class="link" type="button" data-go="login">Back to log in</button></p>
   </div>`;
 }
 
@@ -806,15 +862,8 @@ function adminView() {
         }).join('') || '<tr><td colspan="6">No requests match this filter.</td></tr>'}
       </table></div>`;
   } else if (tab === 'users') {
-    const targetUser = resetTargetId ? us.find(u => u.id === resetTargetId) : null;
-    body = `${targetUser ? `<form id="inlineResetForm" class="row" style="background:var(--field);padding:12px;border-radius:4px;margin-bottom:12px;align-items:center">
-        <span>Reset password for <b>${esc(targetUser.name)}</b> (${esc(targetUser.id)}):</span>
-        <input id="inlineNewPw" type="password" placeholder="New password (min. 6 chars)" required>
-        <button class="btn sm" type="submit" ${busy ? 'disabled' : ''}>Save</button>
-        <button class="btn sm red" type="button" data-act="cancelreset">Cancel</button>
-      </form>` : ''}
-      <div class="tablewrap"><table>
-        <tr><th></th><th>Name</th><th>School ID</th><th>Email</th><th>Active</th><th>Actions</th></tr>
+    body = `<div class="tablewrap"><table>
+        <tr><th></th><th>Name</th><th>School ID</th><th>Registered Gmail</th><th>Active</th><th>Actions</th></tr>
         ${us.map(u => {
           const activeCount = rq.filter(r => r.uid === u.id && ['Approved', 'Borrowed', 'Overdue'].includes(stOf(r))).length;
           const dKey = `deluser:${u.id}`;
@@ -825,7 +874,7 @@ function adminView() {
             <td>${esc(u.email)}</td>
             <td>${activeCount ? `<span class="badge">${activeCount}</span>` : '0'}</td>
             <td>
-              <button class="btn sm" type="button" data-reset="${esc(u.id)}">Reset password</button>
+              <button class="btn sm" type="button" data-reset="${esc(u.id)}" ${busy ? 'disabled' : ''}>Reset password</button>
               ${confirmKey === dKey
                 ? `<span class="inline-confirm"><button class="btn sm red" type="button" data-del="${esc(u.id)}" ${busy ? 'disabled' : ''}>Confirm delete</button><button class="btn sm" type="button" data-act="unconfirm">Cancel</button></span>`
                 : `<button class="btn sm red" type="button" data-ask="${esc(dKey)}">Delete</button>`}
@@ -900,6 +949,7 @@ function render() {
     login: loginView,
     signup: signupView,
     forgot: forgotView,
+    recovery: recoveryView,
     home: homeView,
     pieces: piecesView,
     cart: cartView,
@@ -939,7 +989,18 @@ function bind() {
     const toggle = $('showForgotPw');
     if (toggle) {
       toggle.onchange = e => {
-        $('fpw').type = $('fpw2').type = e.target.checked ? 'text' : 'password';
+        const f1 = $('fpw');
+        const f2 = $('fpw2');
+        if (f1 && f2) f1.type = f2.type = e.target.checked ? 'text' : 'password';
+      };
+    }
+  }
+
+  if (view === 'recovery') {
+    const toggle = $('showRecPw');
+    if (toggle) {
+      toggle.onchange = e => {
+        $('rpw').type = $('rpw2').type = e.target.checked ? 'text' : 'password';
       };
     }
   }
@@ -995,27 +1056,69 @@ document.addEventListener('submit', async e => {
 
   if (f === 'adminLoginForm' || f === 'loginForm') {
     busy = true;
+    unconfirmedEmail = '';
     const isAdminForm = f === 'adminLoginForm';
     const rawId = v(isAdminForm ? 'aid' : 'lid');
     const rawPw = document.getElementById(isAdminForm ? 'apw' : 'lpw')?.value || '';
     render();
     try {
       await refreshSilent();
-      const u = users().find(x => x.id.toLowerCase() === rawId.toLowerCase());
+      const u = users().find(
+        x =>
+          x.id.toLowerCase() === rawId.toLowerCase() ||
+          x.email.toLowerCase() === rawId.toLowerCase()
+      );
       if (!u) {
-        setFlash('bad', isAdminForm ? 'Incorrect Admin ID or password.' : 'No account found with that School ID.');
+        setFlash(
+          'bad',
+          isAdminForm
+            ? 'Incorrect Admin ID/Gmail or password.'
+            : 'No account found with that School ID or Gmail.'
+        );
         return;
       }
       if (isAdminForm && u.role !== 'admin') {
-        setFlash('warn', 'That ID is a student account. Use the Student tab.');
+        setFlash('warn', 'That account is a student account. Use the Student tab.');
         return;
       }
       if (!isAdminForm && u.role === 'admin') {
         setFlash('warn', 'Please use the Admin tab to sign in as admin.');
         return;
       }
-      const valid = await verifySecret(rawPw, u.pw);
-      if (!valid) {
+
+      let authenticated = false;
+      if (state.usingSupabase) {
+        const { error: authErr } = await supabase.auth.signInWithPassword({
+          email: u.email,
+          password: rawPw
+        });
+        if (!authErr) {
+          authenticated = true;
+          const matchesLocalHash = await verifySecret(rawPw, u.pw);
+          if (!matchesLocalHash) {
+            const syncedHash = await hashSecret(rawPw);
+            u.pw = syncedHash;
+            await supabase.from('users').update({ pw: syncedHash }).eq('id', u.id);
+          }
+        } else if (/email not confirmed/i.test(authErr.message || '')) {
+          unconfirmedEmail = u.email;
+          setFlash(
+            'warn',
+            `Please verify your Gmail (<b>${esc(u.email)}</b>) using the link sent to your inbox before signing in.`
+          );
+          return;
+        } else {
+          // Fallback for legacy rows created before Supabase Auth was enabled
+          const legacyValid = await verifySecret(rawPw, u.pw);
+          if (legacyValid) {
+            authenticated = true;
+          }
+        }
+      } else {
+        authenticated = await verifySecret(rawPw, u.pw);
+      }
+
+      if (!authenticated) {
         setFlash(
           'bad',
           'Incorrect password.' +
@@ -1025,7 +1128,7 @@ document.addEventListener('submit', async e => {
         );
         return;
       }
-      // Upgrade legacy plaintext password to salted PBKDF2 hash seamlessly
+
       if (!String(u.pw || '').startsWith('pbkdf2$')) {
         const hashed = await hashSecret(rawPw);
         u.pw = hashed;
@@ -1035,6 +1138,7 @@ document.addEventListener('submit', async e => {
           saveLocalFallback();
         }
       }
+
       me = u;
       ls.set('cbh_session', u.id);
       tab = 'overview';
@@ -1075,11 +1179,13 @@ document.addEventListener('submit', async e => {
       const err = !name
         ? 'Please enter your full name.'
         : !/^\S+@\S+\.\S+$/.test(mail)
-        ? 'Please enter a valid email address.'
+        ? 'Please enter a valid Gmail address.'
         : !id
         ? 'Please enter your ID number.'
         : users().some(x => x.id.toLowerCase() === id.toLowerCase())
         ? 'That ID is already registered.'
+        : users().some(x => x.email.toLowerCase() === mail.toLowerCase())
+        ? 'That Gmail address is already registered.'
         : pw.length < 6
         ? 'Password must be at least 6 characters.'
         : pw !== pw2
@@ -1092,6 +1198,20 @@ document.addEventListener('submit', async e => {
         render();
         restoreFields();
         return;
+      }
+
+      let needsEmailConfirm = false;
+      if (state.usingSupabase) {
+        const { data: authData, error: authErr } = await supabase.auth.signUp({
+          email: mail,
+          password: pw,
+          options: {
+            emailRedirectTo: window.location.origin,
+            data: { school_id: id, full_name: name, role: adm ? 'admin' : 'user' }
+          }
+        });
+        if (authErr) throw authErr;
+        needsEmailConfirm = !authData?.session;
       }
 
       const hashedPw = await hashSecret(pw);
@@ -1115,7 +1235,12 @@ document.addEventListener('submit', async e => {
       await addLog(`Account Registered: ${name} (${id}) as ${adm ? 'ADMIN' : 'STUDENT'}`);
 
       signupPhoto = '';
-      setFlash('ok', 'Account created! You can now log in.');
+      setFlash(
+        'ok',
+        needsEmailConfirm
+          ? `Account created! A verification email was sent to <b>${esc(mail)}</b>. Open the link in your Gmail, then log in.`
+          : 'Account created! You can now log in with your registered Gmail or ID.'
+      );
       busy = false;
       go('login');
       return;
@@ -1129,54 +1254,127 @@ document.addEventListener('submit', async e => {
   }
 
   if (f === 'forgotForm') {
-    const id = v('fid');
-    const mail = v('fmail');
-    const pw = document.getElementById('fpw')?.value || '';
-    const pw2 = document.getElementById('fpw2')?.value || '';
-
+    const queryIdOrMail = v('fid');
     busy = true;
     render();
     try {
       await refreshSilent();
-      const t = state.users.find(
-        x => x.id.toLowerCase() === id.toLowerCase() && x.email.toLowerCase() === mail.toLowerCase()
+      const targetUser = state.users.find(
+        x =>
+          x.email.toLowerCase() === queryIdOrMail.toLowerCase() ||
+          x.id.toLowerCase() === queryIdOrMail.toLowerCase()
       );
-      const sameAsOld = t ? await verifySecret(pw, t.pw) : false;
-      const err = !t
-        ? 'School ID and email do not match any account.'
-        : pw.length < 6
+      const targetEmail =
+        targetUser?.email ||
+        (/^\S+@\S+\.\S+$/.test(queryIdOrMail) ? queryIdOrMail : '');
+
+      if (!targetEmail) {
+        setFlash('bad', 'No account found with that Gmail or School ID.');
+        return;
+      }
+
+      if (state.usingSupabase) {
+        const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+          redirectTo: window.location.origin
+        });
+        if (error) throw error;
+        await addLog(`Password Reset Requested: Sent reset email to ${targetEmail}`);
+        setFlash(
+          'ok',
+          `Password reset email sent to <b>${esc(targetEmail)}</b>! Check your Gmail inbox and click the link to set a new password.`
+        );
+        busy = false;
+        go(forgotFrom);
+        return;
+      }
+
+      // Offline local preview fallback when Supabase keys are not configured
+      const pw = document.getElementById('fpw')?.value || '';
+      const pw2 = document.getElementById('fpw2')?.value || '';
+      if (!targetUser) {
+        setFlash('bad', 'No account found with that Gmail or School ID.');
+        return;
+      }
+      const sameAsOld = await verifySecret(pw, targetUser.pw);
+      const err = pw.length < 6
         ? 'Password must be at least 6 characters.'
         : pw !== pw2
         ? 'Passwords do not match.'
         : sameAsOld
         ? 'New password must be different from the old one.'
         : '';
-
       if (err) {
         setFlash('bad', err);
         return;
       }
-
       const hashedPw = await hashSecret(pw);
       const now = Date.now();
-      if (state.usingSupabase) {
-        const { error } = await supabase
-          .from('users')
-          .update({ pw: hashedPw, pw_changed: now, notice: true })
-          .eq('id', t.id);
-        if (error) throw error;
-      }
-      t.pw = hashedPw;
-      t.pwChanged = now;
-      t.notice = true;
-      if (!state.usingSupabase) saveLocalFallback();
-
+      targetUser.pw = hashedPw;
+      targetUser.pwChanged = now;
+      targetUser.notice = true;
+      saveLocalFallback();
       setFlash(
         'ok',
-        `Password changed for <b>${esc(t.id)}</b> on ${esc(fmt(now))}. You can now log in with your new password.`
+        `Password changed for <b>${esc(targetUser.id)}</b> in local preview mode. Configure Supabase keys to send real Gmail reset emails.`
       );
       busy = false;
       go(forgotFrom);
+      return;
+    } catch (err) {
+      setFlash('bad', esc(formatSupabaseError(err)));
+    } finally {
+      busy = false;
+      render();
+    }
+    return;
+  }
+
+  if (f === 'recoveryForm') {
+    const pw = document.getElementById('rpw')?.value || '';
+    const pw2 = document.getElementById('rpw2')?.value || '';
+    const err = pw.length < 6
+      ? 'Password must be at least 6 characters.'
+      : pw !== pw2
+      ? 'Passwords do not match.'
+      : '';
+    if (err) {
+      setFlash('bad', err);
+      render();
+      return;
+    }
+    busy = true;
+    render();
+    try {
+      let email = recoveryEmail;
+      if (state.usingSupabase) {
+        const { data, error } = await supabase.auth.updateUser({ password: pw });
+        if (error) throw error;
+        email = email || data?.user?.email || '';
+      }
+      const hashedPw = await hashSecret(pw);
+      const now = Date.now();
+      const targetUser = state.users.find(
+        x => email && x.email.toLowerCase() === email.toLowerCase()
+      );
+      if (targetUser) {
+        if (state.usingSupabase) {
+          await supabase
+            .from('users')
+            .update({ pw: hashedPw, pw_changed: now, notice: true })
+            .eq('id', targetUser.id);
+        }
+        targetUser.pw = hashedPw;
+        targetUser.pwChanged = now;
+        targetUser.notice = true;
+        if (!state.usingSupabase) saveLocalFallback();
+      }
+      if (state.usingSupabase) {
+        await supabase.auth.signOut();
+      }
+      recoveryEmail = '';
+      setFlash('ok', 'Your password has been updated! You can now log in with your Gmail and new password.');
+      busy = false;
+      go('login');
       return;
     } catch (err) {
       setFlash('bad', esc(formatSupabaseError(err)));
@@ -1215,6 +1413,7 @@ document.addEventListener('submit', async e => {
       const hashedPw = await hashSecret(p1);
       const now = Date.now();
       if (state.usingSupabase) {
+        await supabase.auth.updateUser({ password: p1 }).catch(() => {});
         const { error } = await supabase
           .from('users')
           .update({ pw: hashedPw, pw_changed: now })
@@ -1253,43 +1452,6 @@ document.addEventListener('submit', async e => {
       state.cfg.low = low;
       await setConfigValue('low', low);
       setFlash('ok', 'Low-stock alert threshold saved.');
-    } catch (err) {
-      setFlash('bad', esc(formatSupabaseError(err)));
-    } finally {
-      busy = false;
-      render();
-    }
-    return;
-  }
-
-  if (f === 'inlineResetForm' && resetTargetId) {
-    const np = document.getElementById('inlineNewPw')?.value || '';
-    if (np.length < 6) {
-      setFlash('bad', 'Password must be at least 6 characters.');
-      render();
-      return;
-    }
-    busy = true;
-    render();
-    try {
-      const hashedPw = await hashSecret(np);
-      const now = Date.now();
-      if (state.usingSupabase) {
-        const { error } = await supabase
-          .from('users')
-          .update({ pw: hashedPw, pw_changed: now, notice: true })
-          .eq('id', resetTargetId);
-        if (error) throw error;
-      }
-      const x = state.users.find(z => z.id === resetTargetId);
-      if (x) {
-        x.pw = hashedPw;
-        x.pwChanged = now;
-        x.notice = true;
-        setFlash('ok', `Password reset for ${esc(x.id)}. They will see a notice on next login.`);
-      }
-      if (!state.usingSupabase) saveLocalFallback();
-      resetTargetId = null;
     } catch (err) {
       setFlash('bad', esc(formatSupabaseError(err)));
     } finally {
@@ -1349,6 +1511,26 @@ document.addEventListener('click', async e => {
     return;
   }
 
+  if (d.act === 'resend-confirm' && unconfirmedEmail) {
+    busy = true;
+    render();
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: unconfirmedEmail,
+        options: { emailRedirectTo: window.location.origin }
+      });
+      if (error) throw error;
+      setFlash('ok', `Verification email resent to <b>${esc(unconfirmedEmail)}</b>. Please check your Gmail inbox.`);
+    } catch (err) {
+      setFlash('bad', esc(formatSupabaseError(err)));
+    } finally {
+      busy = false;
+      render();
+    }
+    return;
+  }
+
   if (d.act === 'dismiss-banner') {
     bannerDismissed = true;
     render();
@@ -1363,6 +1545,7 @@ document.addEventListener('click', async e => {
 
   if (d.go) {
     if (d.go === 'forgot') forgotFrom = view;
+    unconfirmedEmail = '';
     if (d.go === 'pieces' || d.go === 'cart' || d.go === 'home') {
       refreshSilent().then(() => {
         if (view === d.go) render();
@@ -1374,6 +1557,7 @@ document.addEventListener('click', async e => {
 
   if (d.role) {
     loginRole = d.role;
+    unconfirmedEmail = '';
     render();
     return;
   }
@@ -1388,7 +1572,6 @@ document.addEventListener('click', async e => {
 
   if (d.tab) {
     tab = d.tab;
-    resetTargetId = null;
     confirmKey = '';
     render();
     refreshSilent().then(() => render());
@@ -1397,6 +1580,9 @@ document.addEventListener('click', async e => {
 
   if (d.act === 'logout') {
     const adm = me?.role === 'admin';
+    if (state.usingSupabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
     ls.set('cbh_session', null);
     me = null;
     loginRole = adm ? 'admin' : 'user';
@@ -1445,12 +1631,6 @@ document.addEventListener('click', async e => {
       busy = false;
       render();
     }
-    return;
-  }
-
-  if (d.act === 'cancelreset') {
-    resetTargetId = null;
-    render();
     return;
   }
 
@@ -1567,8 +1747,53 @@ document.addEventListener('click', async e => {
   }
 
   if (d.reset) {
-    resetTargetId = d.reset;
+    const targetId = d.reset;
+    confirmKey = '';
+    busy = true;
     render();
+    try {
+      let targetUser = state.users.find(u => u.id === targetId) || null;
+      if (state.usingSupabase && supabase) {
+        const { data: freshUser, error: userErr } = await supabase
+          .from('users')
+          .select('id, name, email')
+          .eq('id', targetId)
+          .maybeSingle();
+        if (userErr) throw userErr;
+        if (freshUser) {
+          targetUser = { ...(targetUser || {}), ...freshUser };
+        }
+      }
+
+      if (!targetUser || !targetUser.email) {
+        setFlash('bad', 'No registered Gmail address found for this student.');
+        return;
+      }
+
+      if (!state.usingSupabase || !supabase) {
+        setFlash(
+          'bad',
+          'Supabase is not configured yet. Add your SUPABASE_URL and SUPABASE_ANON_KEY in supabaseClient.js to send password reset emails.'
+        );
+        return;
+      }
+
+      const { error } = await supabase.auth.resetPasswordForEmail(targetUser.email, {
+        redirectTo: window.location.origin
+      });
+      if (error) throw error;
+
+      await addLog(`Admin Action: Sent password reset email to ${targetUser.email} (${targetUser.id})`);
+      setFlash(
+        'ok',
+        `Password reset email sent to <b>${esc(targetUser.email)}</b>! The student can click the link in their Gmail to change their password.`
+      );
+    } catch (err) {
+      setFlash('bad', `Could not send reset email: ${esc(formatSupabaseError(err))}`);
+    } finally {
+      busy = false;
+      render();
+    }
     return;
   }
 
@@ -1593,7 +1818,6 @@ document.addEventListener('click', async e => {
       }
       state.users = state.users.filter(u => u.id !== targetId);
       state.requests = state.requests.filter(r => r.uid !== targetId);
-      if (resetTargetId === targetId) resetTargetId = null;
       if (!state.usingSupabase) saveLocalFallback();
       await addLog(`Admin Action: Deleted student account ${targetId}`);
       setFlash('ok', 'Account deleted.');

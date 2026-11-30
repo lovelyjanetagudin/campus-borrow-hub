@@ -102,6 +102,7 @@ textarea:focus {
   font-size: 1.15rem;
   cursor: pointer;
   border-radius: 2px;
+  text-decoration: none;
   transition: background 0.15s ease, opacity 0.15s ease;
 }
 
