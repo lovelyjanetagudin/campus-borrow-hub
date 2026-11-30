@@ -122,7 +122,7 @@ const DEFAULT_ITEMS = [
 ];
 
 // ---------- application state ----------
-const DEFAULT_ADMIN_EMAIL = 'tagudinlovijane06@gmail.com';
+const DEFAULT_ADMIN_EMAIL = 'campusborrowhub_admin@gmail.com';
 
 const state = {
   users: [],
@@ -1112,6 +1112,16 @@ document.addEventListener('submit', async e => {
           const legacyValid = await verifySecret(rawPw, u.pw);
           if (legacyValid) {
             authenticated = true;
+            await supabase.auth
+              .signUp({
+                email: u.email.trim(),
+                password: rawPw,
+                options: {
+                  emailRedirectTo: window.location.origin,
+                  data: { school_id: u.id, full_name: u.name, role: u.role }
+                }
+              })
+              .catch(() => {});
           }
         }
       } else {
@@ -1765,7 +1775,8 @@ document.addEventListener('click', async e => {
         }
       }
 
-      if (!targetUser || !targetUser.email) {
+      const targetEmail = (targetUser?.email || '').trim();
+      if (!targetUser || !targetEmail) {
         setFlash('bad', 'No registered Gmail address found for this student.');
         return;
       }
@@ -1778,15 +1789,15 @@ document.addEventListener('click', async e => {
         return;
       }
 
-      const { error } = await supabase.auth.resetPasswordForEmail(targetUser.email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
         redirectTo: window.location.origin
       });
       if (error) throw error;
 
-      await addLog(`Admin Action: Sent password reset email to ${targetUser.email} (${targetUser.id})`);
+      await addLog(`Admin Action: Sent password reset email to ${targetEmail} (${targetUser.id})`);
       setFlash(
         'ok',
-        `Password reset email sent to <b>${esc(targetUser.email)}</b>! The student can click the link in their Gmail to change their password.`
+        `Password reset email requested for <b>${esc(targetEmail)}</b>. Have the student check Inbox/Spam—if it does not arrive, confirm they appear under Supabase <b>Authentication → Users</b> and that <b>Custom SMTP</b> is enabled in Supabase Auth Settings.`
       );
     } catch (err) {
       setFlash('bad', `Could not send reset email: ${esc(formatSupabaseError(err))}`);
