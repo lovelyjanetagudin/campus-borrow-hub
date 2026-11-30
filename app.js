@@ -127,7 +127,7 @@ const state = {
   items: [],
   requests: [],
   logs: [],
-  cfg: { low: 2, seq: 411, codeHash: '' },
+  cfg: { low: 2, seq: 411 },
   ready: false,
   usingSupabase: false,
   dbWarning: ''
@@ -153,7 +153,6 @@ const mapUserFromDb = r => ({
   id: r.id,
   name: r.name,
   email: r.email,
-  phone: r.phone,
   pw: r.pw,
   role: r.role || 'user',
   photo: r.photo || '',
@@ -165,7 +164,7 @@ const mapUserToDb = u => ({
   id: u.id,
   name: u.name,
   email: u.email,
-  phone: u.phone,
+  phone: '',
   pw: u.pw,
   role: u.role || 'user',
   photo: u.photo || '',
@@ -221,8 +220,7 @@ function loadLocalState() {
   state.logs = ls.get('cbh_log', []);
   state.cfg = {
     low: typeof cfg.low === 'number' ? cfg.low : 2,
-    seq: typeof cfg.seq === 'number' ? cfg.seq : ls.get('cbh_seq', 411),
-    codeHash: cfg.codeHash || cfg.code || ''
+    seq: typeof cfg.seq === 'number' ? cfg.seq : ls.get('cbh_seq', 411)
   };
 }
 
@@ -239,7 +237,6 @@ async function setConfigValue(key, value) {
   if (!state.usingSupabase) {
     if (key === 'low') state.cfg.low = value;
     if (key === 'seq') state.cfg.seq = value;
-    if (key === 'code_hash') state.cfg.codeHash = value;
     saveLocalFallback();
     return;
   }
@@ -294,8 +291,7 @@ async function loadFromSupabase() {
     .reverse();
   state.cfg = {
     low: typeof cfgMap.low === 'number' ? cfgMap.low : 2,
-    seq: typeof cfgMap.seq === 'number' ? cfgMap.seq : 411,
-    codeHash: typeof cfgMap.code_hash === 'string' ? cfgMap.code_hash : ''
+    seq: typeof cfgMap.seq === 'number' ? cfgMap.seq : 411
   };
 
   if (!cfgMap.seeded && state.items.length === 0) {
@@ -550,7 +546,6 @@ function loginView() {
 
 function signupView() {
   const adm = loginRole === 'admin';
-  const hasAdmin = users().some(x => x.role === 'admin') || Boolean(state.cfg.codeHash);
   return `<div class="card auth center">
     ${dbBannerHTML()}
     <h1 class="logo">Campus Borrow Hub</h1>
@@ -565,14 +560,8 @@ function signupView() {
       <small class="tag">Tap the circle to add a profile picture</small>
       <input type="file" id="photoIn" accept="image/*" hidden>
       <input id="sname" placeholder="Full Name" required>
-      <input id="smail" type="email" placeholder="Email Address" required>
-      <input id="sphone" placeholder="Phone / Contact #" required>
+      <input id="smail" type="email" placeholder="Gmail / Email Address" required>
       <input id="sid" placeholder="${adm ? 'Admin ID' : 'School ID Number'}" required>
-      ${adm ? (hasAdmin
-        ? `<input id="scode" type="password" placeholder="Staff access code" required>`
-        : `<input id="scode" type="password" placeholder="Set initial staff access code (min. 4 chars)" required>
-           <p class="tag" style="margin:2px 0 8px">First-time admin setup: choose a staff access code for future staff sign-ups.</p>`)
-        : ''}
       <input id="spw" type="password" placeholder="Password (min. 6 characters)" required>
       <input id="spw2" type="password" placeholder="Confirm password" required>
       <div class="pw-row">
@@ -718,7 +707,7 @@ function profileView() {
     <input type="file" id="photoIn2" accept="image/*" hidden>
     <small class="tag">Tap the picture to change it</small>
     <h2 style="margin:6px 0">${esc(me.name)}</h2>
-    <p>School ID: ${esc(me.id)}<br>${esc(me.email)} · ${esc(me.phone)}</p>
+    <p>School ID: ${esc(me.id)}<br>${esc(me.email)}</p>
     ${me.pwChanged ? `<p class="tag">Password last changed: ${esc(fmt(me.pwChanged))}</p>` : ''}
     <div class="subcard" style="max-width:440px;margin:18px auto">
       <h3 style="margin-top:0">Change Password</h3>
@@ -825,7 +814,7 @@ function adminView() {
         <button class="btn sm red" type="button" data-act="cancelreset">Cancel</button>
       </form>` : ''}
       <div class="tablewrap"><table>
-        <tr><th></th><th>Name</th><th>School ID</th><th>Email</th><th>Phone</th><th>Active</th><th>Actions</th></tr>
+        <tr><th></th><th>Name</th><th>School ID</th><th>Email</th><th>Active</th><th>Actions</th></tr>
         ${us.map(u => {
           const activeCount = rq.filter(r => r.uid === u.id && ['Approved', 'Borrowed', 'Overdue'].includes(stOf(r))).length;
           const dKey = `deluser:${u.id}`;
@@ -834,7 +823,6 @@ function adminView() {
             <td>${esc(u.name)}</td>
             <td>${esc(u.id)}</td>
             <td>${esc(u.email)}</td>
-            <td>${esc(u.phone)}</td>
             <td>${activeCount ? `<span class="badge">${activeCount}</span>` : '0'}</td>
             <td>
               <button class="btn sm" type="button" data-reset="${esc(u.id)}">Reset password</button>
@@ -843,7 +831,7 @@ function adminView() {
                 : `<button class="btn sm red" type="button" data-ask="${esc(dKey)}">Delete</button>`}
             </td>
           </tr>`;
-        }).join('') || '<tr><td colspan="7">No registered students yet.</td></tr>'}
+        }).join('') || '<tr><td colspan="6">No registered students yet.</td></tr>'}
       </table></div>`;
   } else if (tab === 'items') {
     body = `<form id="itemForm" class="row">
@@ -877,12 +865,6 @@ function adminView() {
         <button class="btn" style="margin:6px 0" type="submit" ${busy ? 'disabled' : ''}>Save</button>
       </form>
       <p class="tag">Equipment with this many or fewer left shows under Quick Alerts.</p>
-      <h3>Staff access code</h3>
-      <form id="codeForm" class="row">
-        <input id="codeIn" type="password" placeholder="New staff access code (min. 4 chars)" required>
-        <button class="btn" style="margin:6px 0" type="submit" ${busy ? 'disabled' : ''}>Save</button>
-      </form>
-      <p class="tag">Required when creating new admin accounts. Status: <b>${cfg.codeHash ? 'Configured' : 'Not set yet'}</b></p>
       <h3>Change admin password</h3>
       <form id="adminPwForm" style="max-width:420px">
         <input id="apw0" type="password" placeholder="Current password" required>
@@ -1073,9 +1055,7 @@ document.addEventListener('submit', async e => {
   if (f === 'signupForm') {
     const name = v('sname');
     const mail = v('smail');
-    const phone = v('sphone');
     const id = v('sid');
-    const scode = v('scode');
     const pw = document.getElementById('spw')?.value || '';
     const pw2 = document.getElementById('spw2')?.value || '';
     const adm = loginRole === 'admin';
@@ -1083,7 +1063,7 @@ document.addEventListener('submit', async e => {
     busy = true;
     render();
     const restoreFields = () => {
-      Object.entries({ sname: name, smail: mail, sphone: phone, sid: id }).forEach(([k, val]) => {
+      Object.entries({ sname: name, smail: mail, sid: id }).forEach(([k, val]) => {
         const el = document.getElementById(k);
         if (el) el.value = val;
       });
@@ -1091,27 +1071,13 @@ document.addEventListener('submit', async e => {
 
     try {
       await refreshSilent();
-      const hasAdmin = users().some(x => x.role === 'admin') || Boolean(state.cfg.codeHash);
-      let codeErr = '';
-      if (adm) {
-        if (hasAdmin) {
-          const okCode = await verifySecret(scode, state.cfg.codeHash);
-          if (!okCode) codeErr = 'Invalid staff access code.';
-        } else if (scode.length < 4) {
-          codeErr = 'Initial staff access code must be at least 4 characters.';
-        }
-      }
 
       const err = !name
         ? 'Please enter your full name.'
         : !/^\S+@\S+\.\S+$/.test(mail)
         ? 'Please enter a valid email address.'
-        : !phone
-        ? 'Please enter a contact number.'
         : !id
         ? 'Please enter your ID number.'
-        : codeErr
-        ? codeErr
         : users().some(x => x.id.toLowerCase() === id.toLowerCase())
         ? 'That ID is already registered.'
         : pw.length < 6
@@ -1128,18 +1094,11 @@ document.addEventListener('submit', async e => {
         return;
       }
 
-      if (adm && !hasAdmin) {
-        const codeHash = await hashSecret(scode);
-        state.cfg.codeHash = codeHash;
-        await setConfigValue('code_hash', codeHash);
-      }
-
       const hashedPw = await hashSecret(pw);
       const newUser = {
         id,
         name,
         email: mail,
-        phone,
         pw: hashedPw,
         role: adm ? 'admin' : 'user',
         photo: signupPhoto,
@@ -1283,29 +1242,6 @@ document.addEventListener('submit', async e => {
   if (f === 'searchForm') {
     query = v('q');
     go('pieces');
-    return;
-  }
-
-  if (f === 'codeForm') {
-    const newCode = v('codeIn');
-    if (newCode.length < 4) {
-      setFlash('bad', 'Staff access code must be at least 4 characters.');
-      render();
-      return;
-    }
-    busy = true;
-    render();
-    try {
-      const codeHash = await hashSecret(newCode);
-      state.cfg.codeHash = codeHash;
-      await setConfigValue('code_hash', codeHash);
-      setFlash('ok', 'Staff access code updated.');
-    } catch (err) {
-      setFlash('bad', esc(formatSupabaseError(err)));
-    } finally {
-      busy = false;
-      render();
-    }
     return;
   }
 
